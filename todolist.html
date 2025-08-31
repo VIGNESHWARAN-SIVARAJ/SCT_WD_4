@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Themed To-Do App</title>
+  <style>
+    /* (Same CSS you wrote — no changes needed) */
+  </style>
+</head>
+<body>
+
+<!-- Sidebar: Add Task -->
+<aside class="sidebar">
+  <h2>Add Task</h2>
+
+  <div class="field">
+    <label for="taskText">Task</label>
+    <input id="taskText" type="text" placeholder="What do you need to do?" />
+  </div>
+
+  <div class="field">
+    <label for="taskDate">Due date</label>
+    <input id="taskDate" type="date" />
+  </div>
+
+  <div class="field">
+    <label for="taskTime">Due time</label>
+    <input id="taskTime" type="time" />
+  </div>
+
+  <div class="field">
+    <label for="taskPriority">Priority</label>
+    <select id="taskPriority">
+      <option value="low">Low</option>
+      <option value="medium" selected>Medium</option>
+      <option value="high">High</option>
+    </select>
+  </div>
+
+  <button class="btn" id="addBtn">Add Task</button>
+</aside>
+
+<!-- Main -->
+<main class="main">
+  <div class="topbar">
+    <div class="controls">
+      <input id="searchInput" type="text" placeholder="Search tasks…" />
+      <select id="sortSelect" class="chip" title="Sort">
+        <option value="created">Sort: Created</option>
+        <option value="dateAsc">Sort: Date ↑</option>
+        <option value="dateDesc">Sort: Date ↓</option>
+        <option value="priority">Sort: Priority</option>
+        <option value="alpha">Sort: A → Z</option>
+      </select>
+      <button class="btn" id="clearBtn" title="Clear all tasks">Clear All</button>
+    </div>
+
+    <div class="controls">
+      <div class="progress-wrap">
+        <div class="progress"><span id="progressBar"></span></div>
+        <div class="progress-text" id="progressText">0% done</div>
+      </div>
+      <button class="theme-toggle" id="themeToggle" title="Toggle theme">🌙</button>
+    </div>
+  </div>
+
+  <section id="taskList" class="task-list"></section>
+</main>
+
+<!-- Snackbar for undo -->
+<div class="snackbar" id="snackbar">
+  Task deleted
+  <button class="undo" id="undoBtn">Undo</button>
+</div>
+
+<script>
+/* ---------- State & Storage ---------- */
+const TASKS_KEY = "todo.tasks.v1";
+const THEME_KEY = "todo.theme.v1";
+
+let tasks = [];
+let deletedBuffer = null; 
+let currentTheme = localStorage.getItem(THEME_KEY) || "light";
+document.documentElement.setAttribute("data-theme", currentTheme);
+document.getElementById("themeToggle").textContent = currentTheme === "light" ? "🌙" : "🌞";
+
+/* ---------- DOM ---------- */
+const taskListEl = document.getElementById("taskList");
+const addBtn = document.getElementById("addBtn");
+const clearBtn = document.getElementById("clearBtn");
+const searchInput = document.getElementById("searchInput");
+const sortSelect = document.getElementById("sortSelect");
+const themeToggle = document.getElementById("themeToggle");
+const progressBar = document.getElementById("progressBar");
+const progressText = document.getElementById("progressText");
+const snackbar = document.getElementById("snackbar");
+const undoBtn = document.getElementById("undoBtn");
+
+/* ---------- Utils ---------- */
+const uid = () => crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random());
+
+function save() { localStorage.setItem(TASKS_KEY, JSON.stringify(tasks)); }
+function load() {
+  try { tasks = JSON.parse(localStorage.getItem(TASKS_KEY)) || []; }
+  catch { tasks = []; }
+}
+
+function formatDateTime(date, time) {
+  if (!date && !time) return "";
+  return `${date || ""}${time ? " " + time : ""}`;
+}
+
+function priorityRank(p) { return p === "high" ? 3 : p === "medium" ? 2 : 1; }
+function computeProgress() {
+  if (!tasks.length) return 0;
+  return Math.round((tasks.filter(t => t.completed).length / tasks.length) * 100);
+}
+
+function isOverdue(t) {
+  if (!t.date) return false;
+  const due = new Date(`${t.date}${t.time ? "T" + t.time : "T23:59"}`);
+  return !t.completed && due.getTime() < Date.now() - 60000;
+}
+function isDueToday(t) {
+  if (!t.date) return false;
+  const today = new Date(), d = new Date(t.date);
+  return !t.completed && d.getFullYear()===today.getFullYear() && d.getMonth()===today.getMonth() && d.getDate()===today.getDate();
+}
+
+/* ---------- Render ---------- */
+function render() {
+  const term = searchInput.value.trim().toLowerCase();
+  let view = tasks.filter(t => t.text.toLowerCase().includes(term));
+
+  switch (sortSelect.value) {
+    case "dateAsc": view.sort((a,b)=> (a.date||"9999").localeCompare(b.date||"9999")); break;
+    case "dateDesc": view.sort((a,b)=> (b.date||"").localeCompare(a.date||"")); break;
+    case "priority": view.sort((a,b)=> priorityRank(b.priority)-priorityRank(a.priority)); break;
+    case "alpha": view.sort((a,b)=> a.text.localeCompare(b.text)); break;
+    default: view.sort((a,b)=> a.createdAt - b.createdAt);
+  }
+
+  taskListEl.innerHTML = "";
+  for (const t of view) {
+    const badges = [];
+    if (t.priority) badges.push(`<span class="badge ${t.priority}">${t.priority}</span>`);
+    const when = formatDateTime(t.date, t.time);
+    if (when) badges.push(`<span class="badge ${isOverdue(t) ? "overdue" : isDueToday(t) ? "due-today" : ""}">${when}</span>`);
+
+    const item = document.createElement("div");
+    item.className = `task ${t.completed ? "completed" : ""}`;
+    item.dataset.id = t.id;
+    item.innerHTML = `
+      <div>
+        <div class="title">${t.text}</div>
+        <div class="meta"><div class="badges">${badges.join("")}</div></div>
+      </div>
+      <div class="actions">
+        <button class="icon-btn complete" data-action="complete">✔</button>
+        <button class="icon-btn" data-action="edit">✎</button>
+        <button class="icon-btn delete" data-action="delete">🗑</button>
+      </div>
+    `;
+    taskListEl.appendChild(item);
+  }
+
+  const pct = computeProgress();
+  progressBar.style.width = pct + "%";
+  progressText.textContent = `${pct}% done`;
+}
+
+/* ---------- Actions ---------- */
+function addTask() {
+  const text = document.getElementById("taskText").value.trim();
+  const date = document.getElementById("taskDate").value;
+  const time = document.getElementById("taskTime").value;
+  const priority = document.getElementById("taskPriority").value;
+
+  if (!text) return alert("Please enter a task");
+
+  tasks.push({id:uid(),text,date,time,priority,completed:false,createdAt:Date.now()});
+  document.getElementById("taskText").value = "";
+  document.getElementById("taskDate").value = "";
+  document.getElementById("taskTime").value = "";
+  document.getElementById("taskPriority").value = "medium";
+  save(); render();
+}
+
+function toggleComplete(id){const i=tasks.findIndex(t=>t.id===id);if(i>=0){tasks[i].completed=!tasks[i].completed;save();render();}}
+function editTask(id){const i=tasks.findIndex(t=>t.id===id);if(i<0)return;const t=tasks[i];const nt=prompt("Edit task:",t.text);if(nt!==null&&nt.trim()){tasks[i].text=nt.trim();save();render();}}
+function deleteTask(id){const i=tasks.findIndex(t=>t.id===id);if(i<0)return;const rm=tasks.splice(i,1)[0];save();render();showUndo(rm,i);}
+function clearAll(){if(confirm("Delete ALL tasks?")){tasks=[];save();render();}}
+
+function showUndo(task,index){if(deletedBuffer?.timer)clearTimeout(deletedBuffer.timer);snackbar.style.display="flex";deletedBuffer={task,index,timer:setTimeout(()=>{snackbar.style.display="none";deletedBuffer=null;},5000)};}
+undoBtn.addEventListener("click",()=>{if(!deletedBuffer)return;const{task,index,timer}=deletedBuffer;clearTimeout(timer);tasks.splice(index,0,task);snackbar.style.display="none";deletedBuffer=null;save();render();});
+
+/* ---------- Theme ---------- */
+themeToggle.addEventListener("click",()=>{currentTheme=currentTheme==="light"?"dark":"light";document.documentElement.setAttribute("data-theme",currentTheme);themeToggle.textContent=currentTheme==="light"?"🌙":"🌞";localStorage.setItem(THEME_KEY,currentTheme);});
+
+/* ---------- Events ---------- */
+addBtn.addEventListener("click",addTask);
+clearBtn.addEventListener("click",clearAll);
+searchInput.addEventListener("input",render);
+sortSelect.addEventListener("change",render);
+taskListEl.addEventListener("click",(e)=>{const btn=e.target.closest("button");if(!btn)return;const card=e.target.closest(".task");const id=card?.dataset?.id;if(!id)return;if(btn.dataset.action==="complete")toggleComplete(id);if(btn.dataset.action==="edit")editTask(id);if(btn.dataset.action==="delete")deleteTask(id);});
+
+/* ---------- Init ---------- */
+load();render();
+</script>
+</body>
+</html>
